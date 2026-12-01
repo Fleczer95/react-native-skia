@@ -1,5 +1,3 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type {
   Path1DEffectStyle,
   PathEffectFactory,
@@ -8,55 +6,76 @@ import type {
   SkPathEffect,
 } from "../types";
 
-import { getEnum, Host, throwNotImplementedOnRNWeb } from "./Host";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
 import { JsiSkMatrix } from "./JsiSkMatrix";
-import { JsiSkPath } from "./JsiSkPath";
 import { JsiSkPathEffect } from "./JsiSkPathEffect";
 
 export class JsiSkPathEffectFactory extends Host implements PathEffectFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
+  }
+
+  private get m() {
+    return this.ctx.module;
+  }
+
+  /** For the factories that may return null: Skia made no effect. */
+  private orNull(pointer: number): SkPathEffect | null {
+    return pointer === 0 ? null : new JsiSkPathEffect(this.ctx, pointer);
   }
 
   MakeCorner(radius: number) {
-    const pe = this.CanvasKit.PathEffect.MakeCorner(radius);
-    if (pe === null) {
-      return null;
-    }
-    return new JsiSkPathEffect(this.CanvasKit, pe);
+    return this.orNull(this.m._sk_path_effect_corner(radius));
   }
 
   MakeDash(intervals: number[], phase?: number) {
-    const pe = this.CanvasKit.PathEffect.MakeDash(intervals, phase);
-    return new JsiSkPathEffect(this.CanvasKit, pe);
+    this.ctx.scratch.reset();
+    return new JsiSkPathEffect(
+      this.ctx,
+      this.m._sk_path_effect_dash(
+        this.ctx.scratch.floats(intervals),
+        intervals.length,
+        phase ?? 0
+      )
+    );
   }
 
   MakeDiscrete(segLength: number, dev: number, seedAssist: number) {
-    const pe = this.CanvasKit.PathEffect.MakeDiscrete(
-      segLength,
-      dev,
-      seedAssist
+    return new JsiSkPathEffect(
+      this.ctx,
+      this.m._sk_path_effect_discrete(segLength, dev, seedAssist)
     );
-    return new JsiSkPathEffect(this.CanvasKit, pe);
   }
 
-  MakeCompose(_outer: SkPathEffect, _inner: SkPathEffect) {
-    return throwNotImplementedOnRNWeb<SkPathEffect>();
+  MakeCompose(outer: SkPathEffect, inner: SkPathEffect) {
+    return new JsiSkPathEffect(
+      this.ctx,
+      this.m._sk_path_effect_compose(
+        HostObject.fromValue(outer),
+        HostObject.fromValue(inner)
+      )
+    );
   }
 
-  MakeSum(_outer: SkPathEffect, _inner: SkPathEffect) {
-    return throwNotImplementedOnRNWeb<SkPathEffect>();
+  MakeSum(outer: SkPathEffect, inner: SkPathEffect) {
+    return new JsiSkPathEffect(
+      this.ctx,
+      this.m._sk_path_effect_sum(
+        HostObject.fromValue(outer),
+        HostObject.fromValue(inner)
+      )
+    );
   }
 
   MakeLine2D(width: number, matrix: SkMatrix) {
-    const pe = this.CanvasKit.PathEffect.MakeLine2D(
-      width,
-      JsiSkMatrix.fromValue(matrix)
+    this.ctx.scratch.reset();
+    return this.orNull(
+      this.m._sk_path_effect_line_2d(
+        width,
+        this.ctx.scratch.floats(JsiSkMatrix.fromValue(matrix))
+      )
     );
-    if (pe === null) {
-      return null;
-    }
-    return new JsiSkPathEffect(this.CanvasKit, pe);
   }
 
   MakePath1D(
@@ -65,30 +84,23 @@ export class JsiSkPathEffectFactory extends Host implements PathEffectFactory {
     phase: number,
     style: Path1DEffectStyle
   ) {
-    const p = JsiSkPath.pathFromValue(path);
-    const pe = this.CanvasKit.PathEffect.MakePath1D(
-      p,
-      advance,
-      phase,
-      getEnum(this.CanvasKit, "Path1DEffect", style)
+    return this.orNull(
+      this.m._sk_path_effect_stamp(
+        HostObject.fromValue(path),
+        advance,
+        phase,
+        style
+      )
     );
-    p.delete();
-    if (pe === null) {
-      return null;
-    }
-    return new JsiSkPathEffect(this.CanvasKit, pe);
   }
 
   MakePath2D(matrix: SkMatrix, path: SkPath) {
-    const p = JsiSkPath.pathFromValue(path);
-    const pe = this.CanvasKit.PathEffect.MakePath2D(
-      JsiSkMatrix.fromValue(matrix),
-      p
+    this.ctx.scratch.reset();
+    return this.orNull(
+      this.m._sk_path_effect_path_2d(
+        this.ctx.scratch.floats(JsiSkMatrix.fromValue(matrix)),
+        HostObject.fromValue(path)
+      )
     );
-    p.delete();
-    if (pe === null) {
-      return null;
-    }
-    return new JsiSkPathEffect(this.CanvasKit, pe);
   }
 }

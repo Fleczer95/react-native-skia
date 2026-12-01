@@ -1,46 +1,69 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type { SkAnimatedImage, SkData } from "../types";
 import { SkiaDecodeError } from "../types/Errors";
 import type { AnimatedImageFactory } from "../types/AnimatedImage/AnimatedImageFactory";
 
-import { Host } from "./Host";
-import { JsiSkData } from "./JsiSkData";
+import {
+  canDecodeAnimatedImages,
+  canDecodeImages,
+  decodeAnimation,
+  decodeImage,
+} from "./Decode";
+import type { WebContext } from "./Host";
+import { Host, throwNotAvailableOnWeb } from "./Host";
 import { JsiSkAnimatedImage } from "./JsiSkAnimatedImage";
+import { JsiSkData } from "./JsiSkData";
 
+/**
+ * On the web, animated images decode asynchronously with the browser's
+ * decoders: see MakeFromEncodedAsync.
+ */
 export class JsiSkAnimatedImageFactory
   extends Host
   implements AnimatedImageFactory
 {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
-  MakeFromEncoded(encoded: SkData) {
-    const image = this.CanvasKit.MakeAnimatedImageFromEncoded(
-      JsiSkData.fromValue(encoded)
+  MakeFromEncoded(_encoded: SkData): SkAnimatedImage | null {
+    return throwNotAvailableOnWeb(
+      "Decoding an animated image synchronously",
+      "See Skia.AnimatedImage.MakeFromEncodedAsync."
     );
-    if (image === null) {
-      return null;
-    }
-    return new JsiSkAnimatedImage(this.CanvasKit, image);
   }
 
-  // CanvasKit decodes on the calling thread: the promise is settled with
-  // what MakeFromEncoded makes.
-  MakeFromEncodedAsync(encoded: SkData) {
-    return new Promise<SkAnimatedImage>((resolve, reject) => {
+  /**
+   * Decodes every frame beforehand with WebCodecs' ImageDecoder, each into a
+   * texture. Where there is no ImageDecoder, the image decodes with
+   * createImageBitmap() into an animation of its first frame.
+   */
+  async MakeFromEncodedAsync(encoded: SkData): Promise<SkAnimatedImage> {
+    if (!canDecodeImages()) {
+      // Node: what MakeFromEncoded does.
       const image = this.MakeFromEncoded(encoded);
       if (image === null) {
-        reject(
-          new SkiaDecodeError(
-            "Could not decode the animated image",
-            "animated-image"
-          )
-        );
-      } else {
-        resolve(image);
+        throw decodeError();
       }
+      return image;
+    }
+    const bytes = JsiSkData.fromValue(encoded);
+    if (canDecodeAnimatedImages()) {
+      const animation = await decodeAnimation(this.ctx, bytes);
+      if (animation === null) {
+        throw decodeError();
+      }
+      return new JsiSkAnimatedImage(this.ctx, animation);
+    }
+    const texture = await decodeImage(this.ctx, bytes);
+    if (texture === null) {
+      throw decodeError();
+    }
+    return new JsiSkAnimatedImage(this.ctx, {
+      frames: [{ texture, duration: 0 }],
+      repetitionCount: 0,
     });
   }
 }
+
+const decodeError = () =>
+  new SkiaDecodeError("Could not decode the animated image", "animated-image");

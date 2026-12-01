@@ -1,46 +1,45 @@
-import type { CanvasKit } from "canvaskit-wasm";
+import type {
+  GPUTextureHandle,
+  SkSurface,
+  SurfaceFactory,
+  SurfaceOptions,
+} from "../types";
+import { ColorSpace } from "../types";
 
-import type { GPUTextureHandle, SkSurface, SurfaceFactory } from "../types";
-
-import { Host, throwNotImplementedOnRNWeb } from "./Host";
+import type { WebContext } from "./Host";
+import { Host } from "./Host";
 import { JsiSkSurface } from "./JsiSkSurface";
-import { getSharedWebGLContext } from "./SharedWebGLContext";
 
 export class JsiSkSurfaceFactory extends Host implements SurfaceFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
+  // Graphite only: a "raster" surface is on the GPU too.
   MakeRaster(width: number, height: number) {
-    return new JsiSkSurface(
-      this.CanvasKit,
-      this.CanvasKit.MakeSurface(width, height)!
+    return this.MakeOffscreen(width, height);
+  }
+
+  MakeOffscreen(width: number, height: number, opts?: SurfaceOptions) {
+    const p3 = opts?.colorSpace === ColorSpace.DisplayP3 ? 1 : 0;
+    const pointer = this.ctx.module._sk_offscreen_new_in(width, height, p3);
+    return pointer === 0 ? null : new JsiSkSurface(this.ctx, pointer);
+  }
+
+  /** On the web, `texture` is a GPUTexture of the device Skia draws with. */
+  MakeFromGPUTexture(texture: GPUTextureHandle): SkSurface {
+    const { module } = this.ctx;
+    if (typeof texture === "bigint") {
+      throw new Error(
+        "On the web, Skia.Surface.MakeFromGPUTexture() takes a GPUTexture of the device Skia draws with."
+      );
+    }
+    const imported = module.WebGPU.importJsTexture(
+      texture as unknown as GPUTexture
     );
-  }
-
-  // A render target on the WebGL context the page shares with its views
-  // (see SharedWebGLContext): no context of its own, and a snapshot of it
-  // can be drawn by any view.
-  MakeOffscreen(width: number, height: number) {
-    const shared = getSharedWebGLContext(this.CanvasKit);
-    if (!shared) {
-      // No canvas to be had (Node): draw on the CPU.
-      return this.MakeRaster(width, height);
-    }
-    const grContext = shared.getGrContext();
-    if (!grContext) {
-      // The context is lost; nothing can be built until the browser
-      // restores it.
-      return null;
-    }
-    const surface = this.CanvasKit.MakeRenderTarget(grContext, width, height);
-    if (!surface) {
-      return null;
-    }
-    return new JsiSkSurface(this.CanvasKit, surface, shared.lease());
-  }
-
-  MakeFromGPUTexture(_texture: GPUTextureHandle): SkSurface {
-    return throwNotImplementedOnRNWeb<SkSurface>();
+    return new JsiSkSurface(
+      this.ctx,
+      this.ctx.check(module._sk_surface_from_texture(imported))
+    );
   }
 }

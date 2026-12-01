@@ -27,7 +27,8 @@ export interface ImageFactory {
    * Return an Image backed by the encoded data, but attempt to defer decoding until the image
    * is actually used/drawn. This deferral allows the system to cache the result, either on the
    * CPU or on the GPU, depending on where the image is drawn.
-   * This decoding uses the codecs that have been compiled into CanvasKit. If the bytes are
+   * On the web, it is not available: images decode asynchronously there (see
+   * {@link MakeFromEncodedAsync}). If the bytes are
    * invalid (or an unrecognized codec), null will be returned. See Image.h for more details.
    * @param data - Data object with bytes of data
    * @returns If the encoded format is not supported, or subset is outside of the bounds of the decoded
@@ -38,7 +39,8 @@ export interface ImageFactory {
   /**
    * Decodes the given bytes off the JS thread and resolves to the decoded
    * image (a raster image: drawing it uploads it to the GPU on the first
-   * frame that draws it). Rejects with a {@link SkiaDecodeError} (format
+   * frame that draws it; on the web, where the browser decodes it, an image
+   * on the GPU). Rejects with a {@link SkiaDecodeError} (format
    * "image") when the bytes are not an image Skia can decode.
    * @param encoded - Data object with the bytes of an image file
    */

@@ -1,5 +1,3 @@
-import type { CanvasKit } from "canvaskit-wasm";
-
 import type {
   InputRRect,
   PathCommand,
@@ -12,261 +10,160 @@ import type {
 } from "../types";
 import type { PathFactory } from "../types/Path/PathFactory";
 
-import { Host, getEnum, optEnum, throwNotImplementedOnRNWeb } from "./Host";
-import { JsiSkPath } from "./JsiSkPath";
-import { JsiSkPoint } from "./JsiSkPoint";
-import { JsiSkRect } from "./JsiSkRect";
-import { JsiSkRRect } from "./JsiSkRRect";
+import type { WebContext } from "./Host";
+import { Host, HostObject } from "./Host";
+import { JsiSkPath, argumentCount } from "./JsiSkPath";
+import { JsiSkPathBuilder } from "./JsiSkPathBuilder";
 
 const pinT = (t: number) => Math.min(Math.max(t, 0), 1);
 
 export class JsiSkPathFactory extends Host implements PathFactory {
-  constructor(CanvasKit: CanvasKit) {
-    super(CanvasKit);
+  constructor(ctx: WebContext) {
+    super(ctx);
   }
 
-  Make() {
-    return new JsiSkPath(this.CanvasKit, new this.CanvasKit.PathBuilder());
+  private get m() {
+    return this.ctx.module;
+  }
+
+  /** A new path made with a builder. */
+  private build(edit: (builder: JsiSkPathBuilder) => void): SkPath {
+    const builder = new JsiSkPathBuilder(this.ctx, this.m._sk_path_new());
+    edit(builder);
+    return builder.detach();
+  }
+
+  Make(): SkPath {
+    return new JsiSkPath(this.ctx, this.m._sk_path_new());
   }
 
   MakeFromSVGString(str: string) {
-    const path = this.CanvasKit.Path.MakeFromSVGString(str);
-    if (path === null) {
-      return null;
-    }
-    const result = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
+    this.ctx.scratch.reset();
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_from_svg(this.ctx.scratch.text(str))
     );
-    path.delete();
-    return result;
   }
 
   MakeFromOp(one: SkPath, two: SkPath, op: PathOp) {
-    const p1 =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        one
-      ).snapshot();
-    const p2 =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        two
-      ).snapshot();
-    const path = this.CanvasKit.Path.MakeFromOp(
-      p1,
-      p2,
-      getEnum(this.CanvasKit, "PathOp", op)
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_op(
+        HostObject.fromValue(one),
+        HostObject.fromValue(two),
+        op
+      )
     );
-    p1.delete();
-    p2.delete();
-    if (path === null) {
-      return null;
-    }
-    const result = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
-    );
-    path.delete();
-    return result;
   }
 
+  // Null if a command is unknown or lacks numbers, as on native.
   MakeFromCmds(cmds: PathCommand[]) {
-    const path = this.CanvasKit.Path.MakeFromCmds(cmds.flat());
-    if (path === null) {
-      return null;
+    const data: number[] = [];
+    for (const cmd of cmds) {
+      const count = argumentCount[cmd[0]];
+      if (cmd.length < 1 || count === undefined || cmd.length < 1 + count) {
+        return null;
+      }
+      for (let i = 0; i <= count; i++) {
+        data.push(cmd[i]);
+      }
     }
-    const result = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
+    this.ctx.scratch.reset();
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_from_commands(this.ctx.scratch.floats(data), data.length)
     );
-    path.delete();
-    return result;
   }
 
-  MakeFromText(_text: string, _x: number, _y: number, _font: SkFont) {
-    return throwNotImplementedOnRNWeb<SkPath>();
+  MakeFromText(text: string, x: number, y: number, font: SkFont) {
+    this.ctx.scratch.reset();
+    return new JsiSkPath(
+      this.ctx,
+      this.m._sk_path_from_text(
+        this.ctx.scratch.text(text),
+        x,
+        y,
+        HostObject.fromValue(font)
+      )
+    );
   }
-
-  // Static shape factories
 
   Rect(rect: SkRect, isCCW?: boolean) {
-    const builder = new this.CanvasKit.PathBuilder();
-    builder.addRect(JsiSkRect.fromValue(this.CanvasKit, rect), isCCW);
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.addRect(rect, isCCW));
   }
 
   Oval(rect: SkRect, isCCW?: boolean, startIndex?: number) {
-    const builder = new this.CanvasKit.PathBuilder();
-    builder.addOval(
-      JsiSkRect.fromValue(this.CanvasKit, rect),
-      isCCW,
-      startIndex
-    );
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.addOval(rect, isCCW, startIndex));
   }
 
   Circle(x: number, y: number, r: number) {
-    const builder = new this.CanvasKit.PathBuilder();
-    builder.addCircle(x, y, r);
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.addCircle(x, y, r));
   }
 
   RRect(rrect: InputRRect, isCCW?: boolean) {
-    const builder = new this.CanvasKit.PathBuilder();
-    builder.addRRect(JsiSkRRect.fromValue(this.CanvasKit, rrect), isCCW);
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.addRRect(rrect, isCCW));
   }
 
   Line(p1: SkPoint, p2: SkPoint) {
-    const builder = new this.CanvasKit.PathBuilder();
-    const pt1 = JsiSkPoint.fromValue(p1);
-    const pt2 = JsiSkPoint.fromValue(p2);
-    builder.moveTo(pt1[0], pt1[1]);
-    builder.lineTo(pt2[0], pt2[1]);
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.moveTo(p1.x, p1.y).lineTo(p2.x, p2.y));
   }
 
   Polygon(points: SkPoint[], close: boolean) {
-    const builder = new this.CanvasKit.PathBuilder();
-    builder.addPolygon(
-      points.map((p) => Array.from(JsiSkPoint.fromValue(p))).flat(),
-      close
-    );
-    return new JsiSkPath(this.CanvasKit, builder);
+    return this.build((b) => b.addPoly(points, close));
   }
 
-  // Static path operations
-
+  // Native defaults: a butt cap, a miter join, a miter limit of 4 and a width
+  // of 0, a hairline, which has no outline (null).
   Stroke(srcPath: SkPath, opts?: StrokeOpts) {
-    const path =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        srcPath
-      ).snapshot();
-    const result = path.makeStroked(
-      opts === undefined
-        ? undefined
-        : {
-            width: opts.width,
-            // eslint-disable-next-line camelcase
-            miter_limit: opts.miter_limit,
-            precision: opts.precision,
-            join: optEnum(this.CanvasKit, "StrokeJoin", opts.join),
-            cap: optEnum(this.CanvasKit, "StrokeCap", opts.cap),
-          }
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_stroke_rn(
+        HostObject.fromValue(srcPath),
+        opts?.width ?? 0,
+        opts?.cap ?? 0,
+        opts?.join ?? 0,
+        opts?.miter_limit ?? 4,
+        opts?.precision ?? 1
+      )
     );
-    path.delete();
-    if (result === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(result)
-    );
-    result.delete();
-    return r;
   }
 
   Trim(srcPath: SkPath, start: number, end: number, isComplement: boolean) {
     const startT = pinT(start);
     const stopT = pinT(end);
-    const path =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        srcPath
-      ).snapshot();
+    const path = HostObject.fromValue(srcPath);
     if (startT <= 0 && stopT >= 1 && !isComplement) {
-      const r = new JsiSkPath(
-        this.CanvasKit,
-        new this.CanvasKit.PathBuilder(path)
-      );
-      path.delete();
-      return r;
+      return new JsiSkPath(this.ctx, this.m._sk_path_copy(path));
     }
-    const result = path.makeTrimmed(startT, stopT, isComplement);
-    path.delete();
-    if (result === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(result)
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_trim_rn(path, startT, stopT, isComplement ? 1 : 0)
     );
-    result.delete();
-    return r;
   }
 
   Simplify(srcPath: SkPath) {
-    const path =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        srcPath
-      ).snapshot();
-    const result = path.makeSimplified();
-    path.delete();
-    if (result === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(result)
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_simplify(HostObject.fromValue(srcPath))
     );
-    result.delete();
-    return r;
   }
 
   Dash(srcPath: SkPath, on: number, off: number, phase: number) {
-    const path =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        srcPath
-      ).snapshot();
-    const result = path.makeDashed(on, off, phase);
-    path.delete();
-    if (result === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(result)
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_dash(HostObject.fromValue(srcPath), on, off, phase)
     );
-    result.delete();
-    return r;
   }
 
   AsWinding(srcPath: SkPath) {
-    const path =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        srcPath
-      ).snapshot();
-    const result = path.makeAsWinding();
-    path.delete();
-    if (result === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(result)
+    return JsiSkPath.orNull(
+      this.ctx,
+      this.m._sk_path_as_winding(HostObject.fromValue(srcPath))
     );
-    result.delete();
-    return r;
   }
 
+  // `start` weighted by `weight`, `end` by 1 - weight.
   Interpolate(start: SkPath, end: SkPath, weight: number) {
-    const p1 =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        start
-      ).snapshot();
-    const p2 =
-      JsiSkPath.fromValue<CanvasKit["PathBuilder"]["prototype"]>(
-        end
-      ).snapshot();
-    const path = this.CanvasKit.Path.MakeFromPathInterpolation(p1, p2, weight);
-    p1.delete();
-    p2.delete();
-    if (path === null) {
-      return null;
-    }
-    const r = new JsiSkPath(
-      this.CanvasKit,
-      new this.CanvasKit.PathBuilder(path)
-    );
-    path.delete();
-    return r;
+    return start.interpolate(end, weight);
   }
 }
